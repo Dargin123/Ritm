@@ -56,6 +56,7 @@ public final class ScheduleCheck {
         check(personal.instances(first, last).size() == 5, "personal weekly");
         Event.NowNext conflict = Event.at(List.of(personal, events.get(0)), first);
         check(conflict.concurrent() == 2 && conflict.now().university(), "university shown first");
+        checkWindows(first);
         if (args.length > 0) {
             List<Event> official = NsuCalendar.read(Files.readString(Path.of(args[0])),
                     Instant.parse("2026-09-01T00:00:00Z"), last);
@@ -75,5 +76,31 @@ public final class ScheduleCheck {
         Event event = new Event("nsu:sample", title, "", time, time.plusSeconds(3600), true, false, false);
         check(LessonKind.of(event) == kind, "classifies " + title);
         check(LessonKind.title(event).equals("Физика"), "label is not duplicated for " + title);
+    }
+
+    private static void checkWindows(Instant time) {
+        Event first = block("first", time, 0, 95, true);
+        Event afterBreak = block("next", time, 110, 205, true);
+        Event afterWindow = block("later", time, 220, 315, true);
+        check(ScheduleWindows.visibleGaps(List.of(first, afterBreak)).isEmpty(),
+                "ordinary fifteen-minute break is hidden");
+        check(ScheduleWindows.visibleGaps(List.of(first, afterWindow)).equals(
+                List.of(new ScheduleWindows.Window(first.end(), afterWindow.start(), true))),
+                "long unoccupied interval between classes is shown");
+        Event task = block("personal", time, 130, 180, false);
+        check(ScheduleWindows.visibleGaps(List.of(first, task, afterWindow)).isEmpty(),
+                "a task occupying the open period prevents a misleading window");
+        check(ScheduleWindows.visibleGaps(List.of(first, block("personal", time, 220, 315, false))).equals(
+                List.of(new ScheduleWindows.Window(first.end(), afterWindow.start(), false))),
+                "free time outside classes preserves the personal gap");
+        Event overlap = block("overlap", time, 80, 120, true);
+        check(ScheduleWindows.visibleGaps(List.of(first, overlap, afterWindow)).equals(
+                List.of(new ScheduleWindows.Window(overlap.end(), afterWindow.start(), true))),
+                "overlap extends the occupied interval");
+    }
+
+    private static Event block(String id, Instant time, long start, long end, boolean university) {
+        return new Event(id, id, "", time.plusSeconds(start * 60), time.plusSeconds(end * 60),
+                university, false, false);
     }
 }

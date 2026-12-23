@@ -1,18 +1,20 @@
 package app.ritm.mobile;
 
 import android.Manifest;
-import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DatePickerDialog;
+import android.app.Dialog;
 import android.app.TimePickerDialog;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -21,7 +23,9 @@ import android.os.Looper;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
+import android.view.Window;
 import android.view.WindowInsets;
+import android.view.WindowManager;
 import android.widget.CheckBox;
 import android.widget.Button;
 import android.widget.EditText;
@@ -58,9 +62,12 @@ public final class MainActivity extends Activity {
     private ScheduleStore store;
     private LocalDate selectedDay;
     private LocalDate lastToday;
-    private LinearLayout root;
-    private LinearLayout agenda;
-    private ScrollView scroll;
+    private Instant pageTime;
+    private LocalDate cacheStart;
+    private LocalDate cacheEnd;
+    private List<Event> cachedEvents;
+    private List<Event> upcoming;
+    private DayPager pager;
     private boolean syncing;
     private boolean syncFailed;
 
@@ -72,19 +79,18 @@ public final class MainActivity extends Activity {
         getWindow().setDecorFitsSystemWindows(false);
         getWindow().setStatusBarColor(Color.TRANSPARENT);
         getWindow().setNavigationBarColor(Color.TRANSPARENT);
-        root = column();
+        LinearLayout root = column();
         root.setBackgroundColor(getColor(R.color.ritm_background));
         root.setOnApplyWindowInsetsListener((view, insets) -> {
             var bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
             return WindowInsets.CONSUMED;
         });
-        scroll = new DayScrollView(this, offset -> stepDay(offset));
-        scroll.setFillViewport(true);
-        agenda = column();
-        agenda.setPadding(dp(16), dp(16), dp(16), dp(16));
-        scroll.addView(agenda);
-        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        pager = new DayPager(this, this::createPage, offset -> {
+            lastToday = today();
+            selectedDay = selectedDay.plusDays(offset);
+        });
+        root.addView(pager, new LinearLayout.LayoutParams(-1, 0, 1));
         LinearLayout bottom = row();
         bottom.setPadding(dp(16), dp(8), dp(16), dp(12));
         TextView add = action("＋  Добавить задачу", true, ignored -> edit(null));
@@ -118,16 +124,37 @@ public final class MainActivity extends Activity {
     }
 
     private void render(boolean preserveScroll) {
-        int scrollY = preserveScroll ? scroll.getScrollY() : 0;
-        agenda.removeAllViews();
-        Instant now = Instant.now();
-        LocalDate currentDay = now.atZone(Event.NSU_ZONE).toLocalDate();
+        if (pager.deferRefresh(() -> render(preserveScroll))) return;
+        pageTime = Instant.now();
+        LocalDate currentDay = pageTime.atZone(Event.NSU_ZONE).toLocalDate();
         if (selectedDay.equals(lastToday)) selectedDay = currentDay;
         lastToday = currentDay;
-        Instant start = selectedDay.atStartOfDay(Event.NSU_ZONE).toInstant();
-        Instant end = selectedDay.plusDays(1).atStartOfDay(Event.NSU_ZONE).toInstant();
-        List<Event> day = store.schedule(start, end);
-        boolean showingToday = selectedDay.equals(currentDay);
+        cacheStart = null;
+        upcoming = null;
+        pager.reset(preserveScroll);
+    }
+
+    private ScrollView createPage(int offset) {
+        LocalDate dateOnPage = selectedDay.plusDays(offset);
+        Instant now = pageTime;
+        LocalDate currentDay = now.atZone(Event.NSU_ZONE).toLocalDate();
+        if (cacheStart == null || dateOnPage.isBefore(cacheStart) || !dateOnPage.isBefore(cacheEnd)) {
+            cacheStart = dateOnPage.minusDays(7);
+            cacheEnd = dateOnPage.plusDays(8);
+            cachedEvents = store.schedule(startOf(cacheStart), startOf(cacheEnd));
+        }
+        Instant start = startOf(dateOnPage);
+        Instant end = startOf(dateOnPage.plusDays(1));
+        List<Event> day = cachedEvents.stream().filter(event -> event.end().isAfter(start)
+                && event.start().isBefore(end)).collect(java.util.stream.Collectors.toList());
+        boolean showingToday = dateOnPage.equals(currentDay);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setBackgroundColor(getColor(R.color.ritm_background));
+        LinearLayout agenda = column();
+        agenda.setPadding(dp(16), dp(16), dp(16), dp(16));
+        scroll.addView(agenda);
 
         LinearLayout header = row();
         header.setGravity(Gravity.CENTER_VERTICAL);
@@ -142,10 +169,13 @@ public final class MainActivity extends Activity {
         header.addView(action("Настройки", false, ignored -> settings()));
         agenda.addView(header);
         gap(agenda, 16);
-        calendar(currentDay, showingToday);
+        calendar(agenda, dateOnPage, currentDay, showingToday);
         gap(agenda, 16);
 
-        if (showingToday) showNowNext(Event.at(store.schedule(start, now.plus(180, ChronoUnit.DAYS)), now), now);
+        if (showingToday) {
+            if (upcoming == null) upcoming = store.schedule(start, now.plus(180, ChronoUnit.DAYS));
+            showNowNext(agenda, Event.at(upcoming, now), now);
+        }
 
         LinearLayout section = row();
         section.setGravity(Gravity.CENTER_VERTICAL);
@@ -176,28 +206,23 @@ public final class MainActivity extends Activity {
             empty.setBackground(background(getColor(R.color.ritm_surface), 16));
             agenda.addView(empty);
         }
-        Event previous = null;
+        var windows = ScheduleWindows.visibleGaps(day).iterator();
+        ScheduleWindows.Window window = windows.hasNext() ? windows.next() : null;
         for (Event event : day) {
-            if (previous != null && previous.end().isBefore(event.start())) {
-                Instant freeFrom = previous.end();
-                long minutes = Duration.between(freeFrom, event.start()).toMinutes();
-                if (minutes > 0) {
-                    TextView free = action("Свободно · " + minutes + " мин", false,
-                            ignored -> new TaskEditor(null, freeFrom,
-                                    freeFrom.plus(Math.min(minutes, 30), ChronoUnit.MINUTES)).show());
-                    agenda.addView(free);
-                }
+            if (window != null && !window.end().isAfter(event.start())) {
+                agenda.addView(window.classWindow() ? windowRow(window) : personalGap(window));
+                if (window.classWindow()) gap(agenda, 8);
+                window = windows.hasNext() ? windows.next() : null;
             }
             boolean overlaps = day.stream().anyMatch(other -> other != event
                     && other.start().isBefore(event.end()) && event.start().isBefore(other.end()));
             agenda.addView(eventRow(event, overlaps, now));
             gap(agenda, 8);
-            if (previous == null || event.end().isAfter(previous.end())) previous = event;
         }
-        scroll.post(() -> scroll.scrollTo(0, scrollY));
+        return scroll;
     }
 
-    private void calendar(LocalDate currentDay, boolean showingToday) {
+    private void calendar(LinearLayout agenda, LocalDate dateOnPage, LocalDate currentDay, boolean showingToday) {
         int text = getColor(R.color.ritm_text);
         int accent = getColor(R.color.ritm_accent);
         LinearLayout panel = column();
@@ -213,8 +238,8 @@ public final class MainActivity extends Activity {
         back.setContentDescription("Предыдущий день");
         forward.setContentDescription("Следующий день");
         dates.addView(back, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        String caption = (showingToday ? "Сегодня · " : "") + CALENDAR_DAY.format(selectedDay);
-        TextView date = action(caption, false, ignored -> pickDay(selectedDay, this::select));
+        String caption = (showingToday ? "Сегодня · " : "") + CALENDAR_DAY.format(dateOnPage);
+        TextView date = action(caption, false, ignored -> pickDay(dateOnPage, this::select));
         date.setTextColor(showingToday ? accent : text);
         date.setTextSize(15);
         date.setContentDescription(caption + ", выбрать дату");
@@ -222,11 +247,11 @@ public final class MainActivity extends Activity {
         dates.addView(forward, new LinearLayout.LayoutParams(dp(48), dp(48)));
         panel.addView(dates);
 
-        LocalDate monday = selectedDay.minusDays(selectedDay.getDayOfWeek().getValue() - 1L);
+        LocalDate monday = dateOnPage.minusDays(dateOnPage.getDayOfWeek().getValue() - 1L);
         LinearLayout week = row();
         for (int offset = 0; offset < 7; offset++) {
             LocalDate day = monday.plusDays(offset);
-            boolean selected = day.equals(selectedDay);
+            boolean selected = day.equals(dateOnPage);
             boolean isToday = day.equals(currentDay);
             TextView cell = action(WEEKDAY.format(day) + "\n" + day.getDayOfMonth(), selected, ignored -> select(day));
             cell.setPadding(0, dp(4), 0, dp(4));
@@ -248,7 +273,7 @@ public final class MainActivity extends Activity {
         agenda.addView(panel);
     }
 
-    private void showNowNext(Event.NowNext selection, Instant now) {
+    private void showNowNext(LinearLayout agenda, Event.NowNext selection, Instant now) {
         Event current = selection.now();
         Event next = selection.next();
         if (current == null && (next == null || !AgendaText.sameDay(now, next.start()))) return;
@@ -280,25 +305,12 @@ public final class MainActivity extends Activity {
     }
 
     private View eventRow(Event event, boolean overlaps, Instant now) {
-        LinearLayout card = row();
-        card.setGravity(Gravity.CENTER_VERTICAL);
-        card.setPadding(dp(12), dp(12), dp(12), dp(12));
         LessonKind kind = LessonKind.of(event);
         boolean active = !event.start().isAfter(now) && event.end().isAfter(now);
         int accent = AgendaColors.lesson(this, kind);
         int muted = getColor(R.color.ritm_muted);
         int text = getColor(R.color.ritm_text);
-        card.setBackground(touchBackground(getColor(R.color.ritm_surface),
-                active ? accent : Color.TRANSPARENT, 16));
-        View stripe = new View(this);
-        stripe.setBackground(background(accent, 2));
-        card.addView(stripe, new LinearLayout.LayoutParams(dp(3), dp(38)));
-
-        LinearLayout times = column();
-        times.setPadding(dp(10), 0, 0, 0);
-        times.addView(title(AgendaText.clock(event.start()), 15, text));
-        times.addView(label(AgendaText.clock(event.end()), 13, muted));
-        card.addView(times, new LinearLayout.LayoutParams(dp(64), -2));
+        LinearLayout card = scheduleCard(event.start(), event.end(), accent, active);
         LinearLayout detail = column();
         detail.addView(title(kind.label + (active ? " · идёт сейчас" : ""), 12, accent));
         detail.addView(title(LessonKind.title(event), 17, text));
@@ -320,22 +332,50 @@ public final class MainActivity extends Activity {
         return card;
     }
 
+    private LinearLayout scheduleCard(Instant start, Instant end, int accent, boolean active) {
+        LinearLayout card = row();
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setMinimumHeight(dp(88));
+        card.setPadding(dp(12), dp(12), dp(12), dp(12));
+        card.setBackground(touchBackground(getColor(R.color.ritm_surface),
+                active ? accent : Color.TRANSPARENT, 16));
+        View stripe = new View(this);
+        stripe.setBackground(background(accent, 2));
+        card.addView(stripe, new LinearLayout.LayoutParams(dp(3), dp(38)));
+        LinearLayout times = column();
+        times.setPadding(dp(10), 0, 0, 0);
+        times.addView(title(AgendaText.clock(start), 15, getColor(R.color.ritm_text)));
+        times.addView(label(AgendaText.clock(end), 13, getColor(R.color.ritm_muted)));
+        card.addView(times, new LinearLayout.LayoutParams(dp(64), -2));
+        return card;
+    }
+
+    private View windowRow(ScheduleWindows.Window window) {
+        LinearLayout card = scheduleCard(window.start(), window.end(), getColor(R.color.ritm_line), false);
+        card.addView(title("Окно в расписании", 17, getColor(R.color.ritm_muted)),
+                new LinearLayout.LayoutParams(0, -2, 1));
+        card.setFocusable(true);
+        card.setOnClickListener(ignored -> new TaskEditor(null, window.start(),
+                window.start().plus(30, ChronoUnit.MINUTES)).show());
+        return card;
+    }
+
+    private View personalGap(ScheduleWindows.Window window) {
+        long minutes = Duration.between(window.start(), window.end()).toMinutes();
+        return action("Свободно · " + minutes + " мин", false, ignored ->
+                new TaskEditor(null, window.start(),
+                        window.start().plus(Math.min(minutes, 30), ChronoUnit.MINUTES)).show());
+    }
+
     private void select(LocalDate day) {
+        if (pager.deferRefresh(() -> select(day))) return;
         lastToday = today();
         selectedDay = day;
         render(false);
     }
 
     private void stepDay(int offset) {
-        agenda.animate().cancel();
-        select(selectedDay.plusDays(offset));
-        agenda.setAlpha(1);
-        agenda.setTranslationX(0);
-        if (ValueAnimator.areAnimatorsEnabled()) {
-            agenda.setAlpha(0.7f);
-            agenda.setTranslationX(dp(18) * Integer.signum(offset));
-            agenda.animate().alpha(1).translationX(0).setDuration(180).start();
-        }
+        pager.step(offset);
     }
 
     private void sync(boolean manual) {
@@ -472,82 +512,170 @@ public final class MainActivity extends Activity {
         }
 
         void show() {
+            Dialog dialog = new Dialog(MainActivity.this);
+            dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+            LinearLayout sheet = column();
+            sheet.setBackground(background(getColor(R.color.ritm_background), 24));
+            sheet.setPadding(dp(16), dp(12), dp(16), dp(12));
+            sheet.setFocusableInTouchMode(true);
+
+            LinearLayout header = row();
+            header.setGravity(Gravity.CENTER_VERTICAL);
+            String heading = original == null ? "Новая задача" : original.weekly() ? "Редактировать серию" : "Редактировать задачу";
+            TextView sheetTitle = title(heading, 23, getColor(R.color.ritm_text));
+            sheetTitle.setAccessibilityHeading(true);
+            header.addView(sheetTitle, new LinearLayout.LayoutParams(0, -2, 1));
+            header.addView(action("Отмена", false, view -> dialog.dismiss()));
+            sheet.addView(header);
+
             LinearLayout form = column();
-            form.setPadding(dp(20), dp(4), dp(20), dp(10));
-            name.setHint("Название");
-            name.setSingleLine();
-            place.setHint("Место или заметка");
-            place.setSingleLine();
+            form.setPadding(dp(0), dp(8), dp(0), dp(8));
             if (original != null) {
                 name.setText(original.title());
                 place.setText(original.place());
             }
-            form.addView(name);
-            form.addView(place);
-            TextView day = action("Дата · " + DATE.format(date), false, view -> pickDay(date, chosen -> {
+            form.addView(textField("Название", "Например, подготовка к зачёту", name));
+            gap(form, 12);
+            form.addView(textField("Место или заметка", "По желанию", place));
+            gap(form, 20);
+            TextView day = fieldAction(DATE.format(date), view -> pickDay(date, chosen -> {
                 date = chosen;
-                ((TextView) view).setText("Дата · " + DATE.format(date));
+                ((TextView) view).setText(DATE.format(date));
+                view.setContentDescription("Дата, " + DATE.format(date));
             }));
-            form.addView(day);
+            form.addView(field("Дата", day));
+            day.setContentDescription("Дата, " + DATE.format(date));
+            gap(form, 12);
             LinearLayout times = row();
-            TextView startView = action("Начало · " + TIME.format(start), false, view -> pickTime(start, chosen -> {
+            TextView startView = fieldAction(TIME.format(start), view -> pickTime(start, chosen -> {
                 start = chosen;
-                ((TextView) view).setText("Начало · " + TIME.format(start));
+                ((TextView) view).setText(TIME.format(start));
+                view.setContentDescription("Начало, " + TIME.format(start));
             }));
-            times.addView(startView, new LinearLayout.LayoutParams(0, -2, 1));
-            times.addView(action("Конец · " + TIME.format(end), false, view -> pickTime(end, chosen -> {
+            startView.setContentDescription("Начало, " + TIME.format(start));
+            LinearLayout.LayoutParams startSize = new LinearLayout.LayoutParams(0, -2, 1);
+            startSize.setMarginEnd(dp(8));
+            times.addView(field("Начало", startView), startSize);
+            TextView endView = fieldAction(TIME.format(end), view -> pickTime(end, chosen -> {
                 end = chosen;
-                ((TextView) view).setText("Конец · " + TIME.format(end));
-            })), new LinearLayout.LayoutParams(0, -2, 1));
+                ((TextView) view).setText(TIME.format(end));
+                view.setContentDescription("Конец, " + TIME.format(end));
+            }));
+            endView.setContentDescription("Конец, " + TIME.format(end));
+            times.addView(field("Конец", endView), new LinearLayout.LayoutParams(0, -2, 1));
             form.addView(times);
+            gap(form, 12);
+
+            LinearLayout options = column();
+            options.setPadding(dp(10), 0, dp(10), 0);
+            options.setBackground(background(getColor(R.color.ritm_surface), 16));
             CheckBox nextDay = new CheckBox(MainActivity.this);
             nextDay.setText("Заканчивается на следующий день");
             nextDay.setChecked(overnight);
             nextDay.setOnCheckedChangeListener((button, checked) -> overnight = checked);
-            form.addView(nextDay);
             weekly.setText("Повторять каждую неделю");
             weekly.setChecked(original != null && original.weekly());
             reminder.setText("Напомнить за 10 минут");
             reminder.setChecked(original == null || original.reminder());
-            form.addView(weekly);
-            form.addView(reminder);
-
+            for (CheckBox option : new CheckBox[]{nextDay, weekly, reminder}) {
+                option.setMinHeight(dp(48));
+                option.setTextColor(getColor(R.color.ritm_text));
+                options.addView(option);
+            }
+            form.addView(options);
+            if (original != null) {
+                gap(form, 8);
+                form.addView(action("Удалить", false, view -> confirmDeletion(dialog)));
+            }
             ScrollView formScroll = new ScrollView(MainActivity.this);
             formScroll.addView(form);
-            AlertDialog.Builder builder = new AlertDialog.Builder(MainActivity.this)
-                    .setTitle(original == null ? "Новая задача" : original.weekly() ? "Вся серия" : "Задача")
-                    .setView(formScroll).setPositiveButton("Сохранить", null).setNegativeButton("Отмена", null);
-            if (original != null) builder.setNeutralButton("Удалить", (dialog, which) -> confirmDeletion());
-            AlertDialog dialog = builder.create();
+            sheet.addView(formScroll, new LinearLayout.LayoutParams(-1, 0, 1));
+            gap(sheet, 8);
+            TextView save = action("Сохранить", true, view -> save(dialog));
+            sheet.addView(save, new LinearLayout.LayoutParams(-1, dp(52)));
+            dialog.setContentView(sheet);
+            Window window = dialog.getWindow();
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.setGravity(Gravity.BOTTOM);
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                    | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+            sheet.requestFocus();
             dialog.show();
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
-                String caption = name.getText().toString().trim();
-                if (caption.isEmpty()) {
-                    name.setError("Укажи название");
-                    return;
-                }
-                Instant from = date.atTime(start).atZone(Event.NSU_ZONE).toInstant();
-                Instant until = date.plusDays(overnight ? 1 : 0).atTime(end).atZone(Event.NSU_ZONE).toInstant();
-                if (!until.isAfter(from) || Duration.between(from, until).toHours() >= 24) {
-                    Toast.makeText(MainActivity.this, "Укажи время окончания в пределах 24 часов",
-                            Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                String id = original == null ? UUID.randomUUID().toString() : original.id();
-                store.save(new Event(id, caption, place.getText().toString().trim(), from, until,
-                        false, reminder.isChecked(), weekly.isChecked()));
-                dialog.dismiss();
-                if (reminder.isChecked()) askNotifications();
-                ScheduleReceiver.refresh(MainActivity.this);
-                select(date);
-            });
+            var metrics = getWindowManager().getCurrentWindowMetrics();
+            var insets = metrics.getWindowInsets().getInsetsIgnoringVisibility(
+                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            int height = metrics.getBounds().height() - insets.top - insets.bottom;
+            window.setLayout(Math.min(metrics.getBounds().width() - insets.left - insets.right, dp(540)),
+                    Math.min(height - dp(12), dp(600)));
         }
 
-        private void confirmDeletion() {
+        private LinearLayout textField(String title, String hint, EditText input) {
+            input.setId(View.generateViewId());
+            input.setHint(hint);
+            input.setSingleLine(true);
+            input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+            input.setTextColor(getColor(R.color.ritm_text));
+            input.setHintTextColor(getColor(R.color.ritm_muted));
+            input.setTextSize(16);
+            input.setMinHeight(dp(50));
+            input.setPadding(dp(12), dp(6), dp(12), dp(6));
+            GradientDrawable focused = background(getColor(R.color.ritm_surface), 12);
+            focused.setStroke(dp(1), getColor(R.color.ritm_accent));
+            StateListDrawable fieldBackground = new StateListDrawable();
+            fieldBackground.addState(new int[]{android.R.attr.state_focused}, focused);
+            fieldBackground.addState(new int[0], background(getColor(R.color.ritm_surface), 12));
+            input.setBackground(fieldBackground);
+            return field(title, input);
+        }
+
+        private LinearLayout field(String caption, View input) {
+            LinearLayout wrapper = column();
+            TextView captionView = title(caption, 13, getColor(R.color.ritm_muted));
+            if (input.getId() != View.NO_ID) captionView.setLabelFor(input.getId());
+            wrapper.addView(captionView);
+            gap(wrapper, 4);
+            wrapper.addView(input, new LinearLayout.LayoutParams(-1, -2));
+            return wrapper;
+        }
+
+        private TextView fieldAction(String value, View.OnClickListener listener) {
+            TextView view = action(value, false, listener);
+            view.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+            view.setPadding(dp(12), dp(6), dp(12), dp(6));
+            view.setTextSize(17);
+            view.setBackground(touchBackground(getColor(R.color.ritm_surface), Color.TRANSPARENT, 12));
+            return view;
+        }
+
+        private void save(Dialog dialog) {
+            String caption = name.getText().toString().trim();
+            if (caption.isEmpty()) {
+                name.setError("Укажи название");
+                name.requestFocus();
+                return;
+            }
+            Instant from = date.atTime(start).atZone(Event.NSU_ZONE).toInstant();
+            Instant until = date.plusDays(overnight ? 1 : 0).atTime(end).atZone(Event.NSU_ZONE).toInstant();
+            if (!until.isAfter(from) || Duration.between(from, until).toHours() >= 24) {
+                Toast.makeText(MainActivity.this, "Укажи время окончания в пределах 24 часов",
+                        Toast.LENGTH_SHORT).show();
+                return;
+            }
+            String id = original == null ? UUID.randomUUID().toString() : original.id();
+            store.save(new Event(id, caption, place.getText().toString().trim(), from, until,
+                    false, reminder.isChecked(), weekly.isChecked()));
+            dialog.dismiss();
+            if (reminder.isChecked()) askNotifications();
+            ScheduleReceiver.refresh(MainActivity.this);
+            select(date);
+        }
+
+        private void confirmDeletion(Dialog editor) {
             new AlertDialog.Builder(MainActivity.this)
                     .setTitle(original.weekly() ? "Удалить всю серию?" : "Удалить задачу?")
                     .setNegativeButton("Отмена", null).setPositiveButton("Удалить", (dialog, choice) -> {
                         store.delete(original.id());
+                        editor.dismiss();
                         ScheduleReceiver.refresh(MainActivity.this);
                         render(true);
                     }).show();
@@ -565,6 +693,7 @@ public final class MainActivity extends Activity {
     }
 
     private static LocalDate today() { return LocalDate.now(Event.NSU_ZONE); }
+    private static Instant startOf(LocalDate date) { return date.atStartOfDay(Event.NSU_ZONE).toInstant(); }
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
     private LinearLayout column() {
         LinearLayout layout = new LinearLayout(this);
