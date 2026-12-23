@@ -1,6 +1,7 @@
 package app.ritm.mobile;
 
 import android.content.Context;
+import android.graphics.Color;
 
 final class AgendaColors {
     private AgendaColors() {}
@@ -25,5 +26,19 @@ final class AgendaColors {
             return kind.label;
         }
         return event.category();
+    }
+
+    static int readable(Context context, int color, int background) {
+        float target = 4.5f * (Color.luminance(context.getColor(background)) + 0.05f) - 0.05f;
+        int adjusted = color;
+        for (int lightness = 10; Color.luminance(adjusted) < target && lightness <= 100; lightness += 10) {
+            adjusted = Color.rgb(towardsWhite(Color.red(color), lightness),
+                    towardsWhite(Color.green(color), lightness), towardsWhite(Color.blue(color), lightness));
+        }
+        return adjusted;
+    }
+
+    private static int towardsWhite(int channel, int percent) {
+        return channel + (255 - channel) * percent / 100;
     }
 }

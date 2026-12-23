@@ -312,7 +312,7 @@ public final class MainActivity extends Activity {
         int text = getColor(R.color.ritm_text);
         int muted = getColor(R.color.ritm_muted);
         int accent = current == null ? getColor(R.color.ritm_accent) : AgendaColors.event(this, current);
-        overview.addView(title("Сейчас", 13, accent));
+        overview.addView(title("Сейчас", 13, AgendaColors.readable(this, accent, R.color.ritm_panel)));
         overview.addView(title(current == null ? "Свободно" : LessonKind.title(current), 20, text));
         if (current != null) {
             long remaining = Math.max(1, (Duration.between(now, current.end()).getSeconds() + 59) / 60);
@@ -340,7 +340,8 @@ public final class MainActivity extends Activity {
         int text = getColor(R.color.ritm_text);
         LinearLayout card = scheduleCard(event.start(), event.end(), accent, active);
         LinearLayout detail = column();
-        detail.addView(title(category + (active ? " · идёт сейчас" : ""), 12, accent));
+        detail.addView(title(category + (active ? " · идёт сейчас" : ""), 12,
+                AgendaColors.readable(this, accent, R.color.ritm_surface)));
         detail.addView(title(LessonKind.title(event), 17, text));
         String detailText = event.place().trim();
         if (overlaps) detailText += detailText.isEmpty() ? "Пересечение" : " · пересечение";

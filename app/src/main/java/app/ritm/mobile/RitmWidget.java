@@ -37,10 +37,10 @@ public final class RitmWidget extends AppWidgetProvider {
                         + (selection.concurrent() > 1 ? " · пересечение" : "");
         setDetails(view, R.id.widget_now_time, currentTime);
         view.setTextColor(R.id.widget_now_label, current == null ? context.getColor(R.color.ritm_accent)
-                : AgendaColors.event(context, current));
+                : AgendaColors.readable(context, AgendaColors.event(context, current), R.color.ritm_surface));
         view.setTextViewText(R.id.widget_next, next == null ? "Событий нет" : LessonKind.title(next));
         view.setTextColor(R.id.widget_next_label, next == null ? context.getColor(R.color.ritm_muted)
-                : AgendaColors.event(context, next));
+                : AgendaColors.readable(context, AgendaColors.event(context, next), R.color.ritm_surface));
         setDetails(view, R.id.widget_next_time, next == null ? ""
                 : (hasNextToday ? "" : AgendaText.day(next.start()) + " · ") + AgendaText.range(next));
         countdown(view, R.id.widget_now_countdown, current == null ? null : current.end(), "До конца %s", time);
