@@ -7,6 +7,7 @@ import android.app.DatePickerDialog;
 import android.app.Dialog;
 import android.app.TimePickerDialog;
 import android.content.Intent;
+import android.content.ActivityNotFoundException;
 import android.content.res.ColorStateList;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
@@ -35,6 +36,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -47,6 +49,7 @@ import java.util.Locale;
 import java.util.UUID;
 
 public final class MainActivity extends Activity {
+    private static final int PICK_SCHEDULE = 42;
     private static final Locale RU = Locale.forLanguageTag("ru-RU");
     private static final DateTimeFormatter CALENDAR_DAY = DateTimeFormatter.ofPattern("d MMMM", RU);
     private static final DateTimeFormatter WEEKDAY = DateTimeFormatter.ofPattern("EE", RU);
@@ -123,6 +126,25 @@ public final class MainActivity extends Activity {
         ScheduleReceiver.refresh(this);
     }
 
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != PICK_SCHEDULE || resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        Uri file = data.getData();
+        new Thread(() -> {
+            try (InputStream input = getContentResolver().openInputStream(file)) {
+                if (input == null) throw new IOException("Missing config stream");
+                ScheduleConfig config = ScheduleConfig.read(input, today());
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed()) previewConfig(config);
+                });
+            } catch (IllegalArgumentException error) {
+                runOnUiThread(() -> showConfigError(error.getMessage()));
+            } catch (IOException | SecurityException error) {
+                runOnUiThread(() -> showConfigError("Не удалось открыть выбранный файл."));
+            }
+        }, "ritm-config-import").start();
+    }
+
     private void render(boolean preserveScroll) {
         if (pager.deferRefresh(() -> render(preserveScroll))) return;
         pageTime = Instant.now();
@@ -159,12 +181,17 @@ public final class MainActivity extends Activity {
         LinearLayout header = row();
         header.setGravity(Gravity.CENTER_VERTICAL);
         String group = store.group();
+        ScheduleConfig.Profile profile = store.activeProfile();
         LinearLayout identity = column();
         TextView heading = title("Расписание", 29, getColor(R.color.ritm_text));
         heading.setLetterSpacing(-0.035f);
         heading.setAccessibilityHeading(true);
         identity.addView(heading);
-        if (!group.isEmpty()) identity.addView(label("НГУ · группа " + group, 13, getColor(R.color.ritm_muted)));
+        if (profile != null) {
+            identity.addView(label(profile.name(), 13, getColor(R.color.ritm_muted)));
+        } else if (!group.isEmpty()) {
+            identity.addView(label("НГУ · группа " + group, 13, getColor(R.color.ritm_muted)));
+        }
         header.addView(identity, new LinearLayout.LayoutParams(0, -2, 1));
         header.addView(action("Настройки", false, ignored -> settings()));
         agenda.addView(header);
@@ -182,18 +209,19 @@ public final class MainActivity extends Activity {
         TextView sectionTitle = title("План дня", 20, getColor(R.color.ritm_text));
         sectionTitle.setAccessibilityHeading(true);
         section.addView(sectionTitle, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView update = action(group.isEmpty() ? "Подключить НГУ" : syncing ? "Загрузка…" : "Обновить",
+        TextView update = action(profile != null ? "Режим" : group.isEmpty() ? "Подключить НГУ" : syncing ? "Загрузка…" : "Обновить",
                 false, ignored -> {
-                    if (store.group().isEmpty()) editGroup();
+                    if (profile != null) chooseProfile();
+                    else if (store.group().isEmpty()) editGroup();
                     else sync(true);
                 });
-        update.setEnabled(!syncing);
+        update.setEnabled(profile != null || !syncing);
         section.addView(update);
         agenda.addView(section);
-        if (syncFailed) {
+        if ((profile == null || profile.includeNsu()) && syncFailed) {
             agenda.addView(label(store.lastSync() > 0 ? "НГУ недоступен. Показаны сохранённые пары."
                     : "Не удалось загрузить пары НГУ.", 13, getColor(R.color.ritm_muted)));
-        } else if (store.lastSync() > 0) {
+        } else if ((profile == null || profile.includeNsu()) && store.lastSync() > 0) {
             Instant updated = Instant.ofEpochMilli(store.lastSync());
             String date = AgendaText.sameDay(now, updated) ? "" : CALENDAR_DAY.format(updated.atZone(Event.NSU_ZONE)) + " · ";
             agenda.addView(label("Обновлено " + date + AgendaText.clock(updated), 12, getColor(R.color.ritm_muted)));
@@ -283,7 +311,7 @@ public final class MainActivity extends Activity {
         overview.setBackground(background(getColor(R.color.ritm_panel), 20));
         int text = getColor(R.color.ritm_text);
         int muted = getColor(R.color.ritm_muted);
-        int accent = current == null ? getColor(R.color.ritm_accent) : AgendaColors.lesson(this, LessonKind.of(current));
+        int accent = current == null ? getColor(R.color.ritm_accent) : AgendaColors.event(this, current);
         overview.addView(title("Сейчас", 13, accent));
         overview.addView(title(current == null ? "Свободно" : LessonKind.title(current), 20, text));
         if (current != null) {
@@ -305,14 +333,14 @@ public final class MainActivity extends Activity {
     }
 
     private View eventRow(Event event, boolean overlaps, Instant now) {
-        LessonKind kind = LessonKind.of(event);
         boolean active = !event.start().isAfter(now) && event.end().isAfter(now);
-        int accent = AgendaColors.lesson(this, kind);
+        int accent = AgendaColors.event(this, event);
+        String category = AgendaColors.label(event);
         int muted = getColor(R.color.ritm_muted);
         int text = getColor(R.color.ritm_text);
         LinearLayout card = scheduleCard(event.start(), event.end(), accent, active);
         LinearLayout detail = column();
-        detail.addView(title(kind.label + (active ? " · идёт сейчас" : ""), 12, accent));
+        detail.addView(title(category + (active ? " · идёт сейчас" : ""), 12, accent));
         detail.addView(title(LessonKind.title(event), 17, text));
         String detailText = event.place().trim();
         if (overlaps) detailText += detailText.isEmpty() ? "Пересечение" : " · пересечение";
@@ -320,9 +348,9 @@ public final class MainActivity extends Activity {
         card.addView(detail, new LinearLayout.LayoutParams(0, -2, 1));
         card.setFocusable(true);
         card.setOnClickListener(ignored -> {
-            if (event.university()) {
+            if (event.university() || event.fromConfig()) {
                 new AlertDialog.Builder(this).setTitle(LessonKind.title(event))
-                        .setMessage(kind.label + " · " + AgendaText.range(event)
+                        .setMessage(category + " · " + AgendaText.range(event)
                                 + (event.place().trim().isEmpty() ? "" : "\n" + event.place()))
                         .setPositiveButton("Закрыть", null).show();
             } else {
@@ -414,7 +442,8 @@ public final class MainActivity extends Activity {
         String system = ScheduleReceiver.allowed(this) ? "Настройки уведомлений Android" : "Включить уведомления";
         new AlertDialog.Builder(this).setTitle("Настройки")
                 .setItems(new String[]{store.universityReminders() ? "Отключить напоминания о парах"
-                        : "Включить напоминания о парах", system, alarm, "Группа НГУ"},
+                        : "Включить напоминания о парах", system, alarm, "Группа НГУ",
+                        "Импорт расписания", "Режим расписания"},
                         (dialog, option) -> {
                     switch (option) {
                         case 0 -> {
@@ -433,8 +462,80 @@ public final class MainActivity extends Activity {
                             }
                         }
                         case 3 -> editGroup();
+                        case 4 -> pickScheduleConfig();
+                        case 5 -> chooseProfile();
                     }
                 }).show();
+    }
+
+    private void pickScheduleConfig() {
+        Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        pick.addCategory(Intent.CATEGORY_OPENABLE);
+        pick.setType("*/*");
+        try {
+            startActivityForResult(pick, PICK_SCHEDULE);
+        } catch (ActivityNotFoundException error) {
+            showConfigError("На устройстве недоступен выбор файлов.");
+        }
+    }
+
+    private void previewConfig(ScheduleConfig config) {
+        int[] selected = {0};
+        String[] options = config.profiles().stream()
+                .map(profile -> profile.name() + " · блоков: " + profile.events().size())
+                .toArray(String[]::new);
+        boolean replaces = store.scheduleConfig() != null;
+        new AlertDialog.Builder(this)
+                .setTitle((replaces ? "Заменить конфиг · " : "Импорт · ") + config.name())
+                .setSingleChoiceItems(options, 0, (dialog, choice) -> selected[0] = choice)
+                .setNegativeButton("Отмена", null)
+                .setPositiveButton("Импортировать", (dialog, button) -> {
+                    ScheduleConfig.Profile profile = config.profiles().get(selected[0]);
+                    store.installConfig(config, profile.id());
+                    applyProfile(profile);
+                }).show();
+    }
+
+    private void chooseProfile() {
+        ScheduleConfig config = store.scheduleConfig();
+        if (config == null) {
+            pickScheduleConfig();
+            return;
+        }
+        ScheduleConfig.Profile current = store.activeProfile();
+        String[] options = new String[config.profiles().size() + 1];
+        options[0] = "Конфиг выключен";
+        int selected = 0;
+        for (int index = 0; index < config.profiles().size(); index++) {
+            ScheduleConfig.Profile profile = config.profiles().get(index);
+            options[index + 1] = profile.name();
+            if (profile.equals(current)) selected = index + 1;
+        }
+        new AlertDialog.Builder(this).setTitle("Режим расписания")
+                .setSingleChoiceItems(options, selected, (dialog, choice) -> {
+                    ScheduleConfig.Profile profile = choice == 0 ? null : config.profiles().get(choice - 1);
+                    store.selectProfile(profile == null ? "" : profile.id());
+                    dialog.dismiss();
+                    applyProfile(profile);
+                }).setNegativeButton("Отмена", null).show();
+    }
+
+    private void applyProfile(ScheduleConfig.Profile profile) {
+        ScheduleReceiver.refresh(this);
+        if (profile != null && profile.events().stream().anyMatch(Event::reminder)) askNotifications();
+        LocalDate day = today();
+        if (profile != null && profile.events().stream().noneMatch(Event::weekly)) {
+            day = profile.events().stream().map(event -> event.start().atZone(Event.NSU_ZONE).toLocalDate())
+                    .filter(date -> !date.isBefore(today())).findFirst()
+                    .orElse(profile.events().get(0).start().atZone(Event.NSU_ZONE).toLocalDate());
+        }
+        select(day);
+    }
+
+    private void showConfigError(String message) {
+        if (isFinishing() || isDestroyed()) return;
+        new AlertDialog.Builder(this).setTitle("Импорт расписания")
+                .setMessage(message).setPositiveButton("Закрыть", null).show();
     }
 
     private void editGroup() {

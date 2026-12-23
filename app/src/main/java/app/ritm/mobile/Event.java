@@ -7,12 +7,22 @@ import java.util.Comparator;
 import java.util.List;
 
 record Event(String id, String title, String place, Instant start, Instant end,
-             boolean university, boolean reminder, boolean weekly) {
+             boolean university, boolean reminder, boolean weekly,
+             int weekInterval, String category, Integer accentColor) {
     static final ZoneId NSU_ZONE = ZoneId.of("Asia/Novosibirsk");
     static final Comparator<Event> ORDER = Comparator.comparing(Event::start)
             .thenComparing(event -> !event.university()).thenComparing(Event::id);
 
     record NowNext(Event now, Event next, long concurrent) {}
+
+    Event(String id, String title, String place, Instant start, Instant end,
+          boolean university, boolean reminder, boolean weekly) {
+        this(id, title, place, start, end, university, reminder, weekly, 1, "", null);
+    }
+
+    boolean fromConfig() {
+        return id.startsWith("config:");
+    }
 
     static NowNext at(List<Event> events, Instant time) {
         List<Event> active = events.stream()
@@ -32,13 +42,14 @@ record Event(String id, String title, String place, Instant start, Instant end,
         var firstEnd = end.atZone(NSU_ZONE);
         long offset = Math.max(0, java.time.temporal.ChronoUnit.WEEKS.between(
                 first.toLocalDate(), from.atZone(NSU_ZONE).toLocalDate()) - 1);
+        offset -= offset % weekInterval;
         List<Event> result = new ArrayList<>();
-        for (long week = offset; first.plusWeeks(week).toInstant().isBefore(until); week++) {
+        for (long week = offset; first.plusWeeks(week).toInstant().isBefore(until); week += weekInterval) {
             Instant occurrenceStart = first.plusWeeks(week).toInstant();
             Instant occurrenceEnd = firstEnd.plusWeeks(week).toInstant();
             if (occurrenceEnd.isAfter(from)) {
                 result.add(new Event(id, title, place, occurrenceStart, occurrenceEnd,
-                        university, reminder, true));
+                        university, reminder, true, weekInterval, category, accentColor));
             }
         }
         return result;

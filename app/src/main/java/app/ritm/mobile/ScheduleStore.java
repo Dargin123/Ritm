@@ -13,6 +13,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
@@ -20,6 +21,7 @@ import java.util.List;
 final class ScheduleStore {
     private static final Object LOCK = new Object();
     private static final Object SYNC_LOCK = new Object();
+    private static ScheduleConfig cachedConfig;
     private final SharedPreferences preferences;
 
     ScheduleStore(Context context) {
@@ -71,11 +73,52 @@ final class ScheduleStore {
         }
     }
 
+    ScheduleConfig scheduleConfig() {
+        synchronized (LOCK) {
+            String json = preferences.getString("schedule_config", "");
+            if (json.isEmpty()) return null;
+            LocalDate importedOn = LocalDate.ofEpochDay(preferences.getLong("schedule_config_date", 0));
+            if (cachedConfig == null || !cachedConfig.json().equals(json) || !cachedConfig.importedOn().equals(importedOn)) {
+                cachedConfig = ScheduleConfig.parse(json, importedOn);
+            }
+            return cachedConfig;
+        }
+    }
+
+    ScheduleConfig.Profile activeProfile() {
+        synchronized (LOCK) {
+            String id = preferences.getString("schedule_config_mode", "");
+            if (id.isEmpty()) return null;
+            ScheduleConfig config = scheduleConfig();
+            return config == null ? null : config.profile(id);
+        }
+    }
+
+    void installConfig(ScheduleConfig config, String profileId) {
+        synchronized (LOCK) {
+            preferences.edit().putString("schedule_config", config.json())
+                    .putLong("schedule_config_date", config.importedOn().toEpochDay())
+                    .putString("schedule_config_mode", profileId).apply();
+            cachedConfig = config;
+        }
+    }
+
+    void selectProfile(String id) {
+        synchronized (LOCK) {
+            preferences.edit().putString("schedule_config_mode", id).apply();
+        }
+    }
+
     List<Event> schedule(Instant from, Instant until) {
         List<Event> events = new ArrayList<>();
-        String calendar = group().isEmpty() ? "" : preferences.getString("university_calendar", "");
+        ScheduleConfig.Profile profile = activeProfile();
+        boolean importNsu = profile == null || profile.includeNsu();
+        String calendar = !importNsu || group().isEmpty() ? "" : preferences.getString("university_calendar", "");
         if (!calendar.isEmpty()) events.addAll(NsuCalendar.read(calendar, from, until));
         for (Event event : personal()) events.addAll(event.instances(from, until));
+        if (profile != null) {
+            for (Event event : profile.events()) events.addAll(event.instances(from, until));
+        }
         events.sort(Event.ORDER);
         return events;
     }
