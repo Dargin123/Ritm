@@ -87,12 +87,16 @@ final class NsuCalendar {
         String uid = required(entry, "UID").value();
         String title = unescape(required(entry, "SUMMARY").value());
         String place = unescape(value(entry, "LOCATION", "")).replaceFirst("^Аудитория:\\s*", "");
+        String teacher = Arrays.stream(unescape(value(entry, "DESCRIPTION", "")).split("\n"))
+                .filter(line -> line.startsWith("Преподаватель:"))
+                .map(line -> line.substring("Преподаватель:".length()).trim())
+                .findFirst().orElse("");
         List<Instant> excluded = entry.stream().filter(property -> name(property).equals("EXDATE"))
                 .flatMap(property -> Arrays.stream(property.value().split(","))
                         .map(date -> instant(date, property.zone()))).collect(java.util.stream.Collectors.toList());
         Property recurrence = find(entry, "RRULE");
         if (recurrence == null) {
-            add(result, uid, title, place, start, duration, from, until, excluded);
+            add(result, uid, title, place, teacher, start, duration, from, until, excluded);
             return;
         }
 
@@ -128,16 +132,16 @@ final class NsuCalendar {
             Instant occurrence = day.atTime(initial.toLocalTime()).atZone(zone).toInstant();
             if (occurrence.isBefore(start) || occurrence.isAfter(last)) continue;
             count--;
-            add(result, uid, title, place, occurrence, duration, from, until, excluded);
+            add(result, uid, title, place, teacher, occurrence, duration, from, until, excluded);
         }
     }
 
-    private static void add(Map<String, Event> result, String uid, String title, String place, Instant start,
+    private static void add(Map<String, Event> result, String uid, String title, String place, String teacher, Instant start,
                             Duration duration, Instant from, Instant until, List<Instant> excluded) {
         Instant end = start.plus(duration);
         if (!end.isAfter(from) || !start.isBefore(until) || excluded.contains(start)) return;
         String id = "nsu:" + uid + ":" + start;
-        result.put(id, new Event(id, title, place, start, end, true, true, false));
+        result.put(id, new Event(id, title, place, start, end, true, true, false, 1, "", null, teacher));
     }
 
     private static String name(Property property) {

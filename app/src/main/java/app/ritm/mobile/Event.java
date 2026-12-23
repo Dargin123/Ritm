@@ -8,7 +8,7 @@ import java.util.List;
 
 record Event(String id, String title, String place, Instant start, Instant end,
              boolean university, boolean reminder, boolean weekly,
-             int weekInterval, String category, Integer accentColor) {
+             int weekInterval, String category, Integer accentColor, String teacher) {
     static final ZoneId NSU_ZONE = ZoneId.of("Asia/Novosibirsk");
     static final Comparator<Event> ORDER = Comparator.comparing(Event::start)
             .thenComparing(event -> !event.university()).thenComparing(Event::id);
@@ -17,7 +17,18 @@ record Event(String id, String title, String place, Instant start, Instant end,
 
     Event(String id, String title, String place, Instant start, Instant end,
           boolean university, boolean reminder, boolean weekly) {
-        this(id, title, place, start, end, university, reminder, weekly, 1, "", null);
+        this(id, title, place, start, end, university, reminder, weekly, 1, "", null, "");
+    }
+
+    Event(String id, String title, String place, Instant start, Instant end,
+          boolean university, boolean reminder, boolean weekly, int weekInterval, String category, Integer accentColor) {
+        this(id, title, place, start, end, university, reminder, weekly, weekInterval, category, accentColor, "");
+    }
+
+    Event revised(String id, String title, String place, String teacher, Instant start, Instant end,
+                  boolean reminder, boolean weekly) {
+        return new Event(id, title, place, start, end, university, reminder, weekly,
+                weekInterval, category, accentColor, teacher);
     }
 
     boolean fromConfig() {
@@ -49,7 +60,7 @@ record Event(String id, String title, String place, Instant start, Instant end,
             Instant occurrenceEnd = firstEnd.plusWeeks(week).toInstant();
             if (occurrenceEnd.isAfter(from)) {
                 result.add(new Event(id, title, place, occurrenceStart, occurrenceEnd,
-                        university, reminder, true, weekInterval, category, accentColor));
+                        university, reminder, true, weekInterval, category, accentColor, teacher));
             }
         }
         return result;

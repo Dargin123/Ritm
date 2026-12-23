@@ -96,9 +96,15 @@ final class ScheduleStore {
 
     void installConfig(ScheduleConfig config, String profileId) {
         synchronized (LOCK) {
-            preferences.edit().putString("schedule_config", config.json())
+            ScheduleConfig old = scheduleConfig();
+            boolean samePlan = old != null && old.name().equals(config.name());
+            if (samePlan) config = ScheduleConfig.parse(config.json(), old.importedOn());
+            SharedPreferences.Editor editor = preferences.edit().putString("schedule_config", config.json())
                     .putLong("schedule_config_date", config.importedOn().toEpochDay())
-                    .putString("schedule_config_mode", profileId).apply();
+                    .putString("schedule_config_mode", profileId);
+            if (!samePlan) editor.remove("schedule_config_edits");
+            if (group().isEmpty() && !config.nsuGroup().isEmpty()) editor.putString("nsu_group", config.nsuGroup());
+            editor.apply();
             cachedConfig = config;
         }
     }
@@ -109,15 +115,55 @@ final class ScheduleStore {
         }
     }
 
+    ConfigEdits configEdits(String profileId) {
+        synchronized (LOCK) {
+            return new ConfigEdits(readEdits().optString(profileId, "{}"));
+        }
+    }
+
+    void editConfigEvent(String profileId, ConfigEdits.Target target, Event replacement) {
+        synchronized (LOCK) {
+            JSONObject all = readEdits();
+            ConfigEdits edits = new ConfigEdits(all.optString(profileId, "{}"));
+            edits.put(target, replacement);
+            try {
+                all.put(profileId, edits.json());
+            } catch (JSONException error) {
+                throw new IllegalStateException("Could not save config edits", error);
+            }
+            preferences.edit().putString("schedule_config_edits", all.toString()).apply();
+        }
+    }
+
+    private JSONObject readEdits() {
+        try {
+            return new JSONObject(preferences.getString("schedule_config_edits", "{}"));
+        } catch (JSONException error) {
+            throw new IllegalStateException("Could not read config edits", error);
+        }
+    }
+
     List<Event> schedule(Instant from, Instant until) {
         List<Event> events = new ArrayList<>();
-        ScheduleConfig.Profile profile = activeProfile();
-        boolean importNsu = profile == null || profile.includeNsu();
-        String calendar = !importNsu || group().isEmpty() ? "" : preferences.getString("university_calendar", "");
-        if (!calendar.isEmpty()) events.addAll(NsuCalendar.read(calendar, from, until));
+        ScheduleConfig.Profile profile;
+        ConfigEdits edits;
+        String calendar;
+        synchronized (LOCK) {
+            profile = activeProfile();
+            edits = profile == null ? null : configEdits(profile.id());
+            calendar = group().isEmpty() ? "" : preferences.getString("university_calendar", "");
+        }
         for (Event event : personal()) events.addAll(event.instances(from, until));
-        if (profile != null) {
-            for (Event event : profile.events()) events.addAll(event.instances(from, until));
+        List<Event> planned = profile == null ? List.of() : edits.events(profile.events(), from, until);
+        boolean includeNsu = profile == null || profile.includeNsu();
+        if (!calendar.isEmpty() && (includeNsu || planned.stream().anyMatch(Event::university))) {
+            List<Event> original = new ArrayList<>();
+            if (includeNsu && profile != null) {
+                for (Event event : profile.events()) if (event.university()) original.addAll(event.instances(from, until));
+            }
+            events.addAll(NsuDetails.merge(planned, NsuCalendar.read(calendar, from, until), original, includeNsu));
+        } else {
+            events.addAll(planned);
         }
         events.sort(Event.ORDER);
         return events;

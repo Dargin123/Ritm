@@ -34,6 +34,11 @@
         android:id="@+id/widget_now_time"
         style="@style/RitmWidgetDetails" />
 
+    <TextView
+        android:id="@+id/widget_now_teacher"
+        style="@style/RitmWidgetDetails"
+        android:visibility="gone" />
+
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="1dp"
@@ -64,4 +69,9 @@
     <TextView
         android:id="@+id/widget_next_time"
         style="@style/RitmWidgetDetails" />
+
+    <TextView
+        android:id="@+id/widget_next_teacher"
+        style="@style/RitmWidgetDetails"
+        android:visibility="gone" />
 </LinearLayout>

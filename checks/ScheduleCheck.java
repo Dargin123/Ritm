@@ -14,6 +14,7 @@ public final class ScheduleCheck {
                 UID:lab
                 SUMMARY:Лабораторная\\, практика
                 LOCATION:Аудитория: 207 КПА
+                DESCRIPTION:Кафедра\\nПреподаватель: Иванов И.И.
                 DTSTART;TZID=Asia/Novosibirsk:20261202T090000
                 DTEND;TZID=Asia/Novosibirsk:20261202T103500
                 RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=WE;UNTIL=20261230T103500;WKST=MO
@@ -31,6 +32,20 @@ public final class ScheduleCheck {
         check(NsuCalendar.calendarUrl("12345").endsWith("/ics/group/12345"), "group-specific calendar URL");
         check(!NsuCalendar.validGroup("12345/../../"), "group input must be numeric");
         check(events.get(0).place().equals("207 КПА"), "room");
+        check(events.get(0).teacher().equals("Иванов И.И."), "teacher from the description");
+        Event live = events.get(0).revised("nsu:os", "Операционные системы (лекция)", "207 КПА",
+                "Иванов И.И.", first, first.plusSeconds(5700), false, false);
+        Event planned = new Event("config:os", "Введение в ОС", "", first, first.plusSeconds(5700),
+                true, false, false);
+        List<Event> enriched = NsuDetails.merge(List.of(planned), List.of(live), List.of(), true);
+        check(enriched.size() == 1 && enriched.get(0).id().equals(planned.id()), "online duplicate is suppressed");
+        check(enriched.get(0).place().equals(live.place()) && enriched.get(0).teacher().equals(live.teacher()),
+                "matching configured class gets the room and teacher");
+        Event other = planned.revised("config:physics", "Физика", "", "", first, planned.end(), false, false);
+        check(NsuDetails.merge(List.of(other), List.of(live), List.of(), false).equals(List.of(other)),
+                "different subject cannot inherit the room");
+        check(NsuDetails.merge(List.of(), List.of(live), List.of(planned), true).isEmpty(),
+                "a removed configured class does not come back as an online class");
         check(Event.at(events, first).now() == events.get(0), "start inclusive");
         check(Event.at(events, events.get(0).end()).now() == null, "end exclusive");
         check(Event.at(events, events.get(0).end()).next() == events.get(1), "next after a gap");
@@ -62,6 +77,7 @@ public final class ScheduleCheck {
                     Instant.parse("2026-09-01T00:00:00Z"), last);
             check(official.size() > 20, "real NSU recurrences expand");
             check(official.stream().anyMatch(event -> !event.place().isEmpty()), "real NSU rooms");
+            check(official.stream().anyMatch(event -> !event.teacher().isEmpty()), "real NSU teachers");
             check(official.stream().map(Event::id).distinct().count() == official.size(), "no duplicate occurrences");
             System.out.println("Official NSU calendar: " + official.size() + " occurrences");
         }

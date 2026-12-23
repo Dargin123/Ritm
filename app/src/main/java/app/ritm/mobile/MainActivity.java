@@ -71,6 +71,7 @@ public final class MainActivity extends Activity {
     private List<Event> cachedEvents;
     private List<Event> upcoming;
     private DayPager pager;
+    private LinearLayout fixedHeader;
     private boolean syncing;
     private boolean syncFailed;
 
@@ -89,9 +90,13 @@ public final class MainActivity extends Activity {
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
             return WindowInsets.CONSUMED;
         });
+        fixedHeader = column();
+        fixedHeader.setPadding(dp(16), dp(12), dp(16), dp(4));
+        root.addView(fixedHeader, new LinearLayout.LayoutParams(-1, -2));
         pager = new DayPager(this, this::createPage, offset -> {
             lastToday = today();
             selectedDay = selectedDay.plusDays(offset);
+            renderHeader();
         });
         root.addView(pager, new LinearLayout.LayoutParams(-1, 0, 1));
         LinearLayout bottom = row();
@@ -153,7 +158,31 @@ public final class MainActivity extends Activity {
         lastToday = currentDay;
         cacheStart = null;
         upcoming = null;
+        renderHeader();
         pager.reset(preserveScroll);
+    }
+
+    private void renderHeader() {
+        fixedHeader.removeAllViews();
+        LinearLayout header = row();
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        String group = store.group();
+        ScheduleConfig.Profile profile = store.activeProfile();
+        LinearLayout identity = column();
+        TextView heading = title("Расписание", 29, getColor(R.color.ritm_text));
+        heading.setLetterSpacing(-0.035f);
+        heading.setAccessibilityHeading(true);
+        identity.addView(heading);
+        if (profile != null) {
+            identity.addView(label(profile.name(), 13, getColor(R.color.ritm_muted)));
+        } else if (!group.isEmpty()) {
+            identity.addView(label("НГУ · группа " + group, 13, getColor(R.color.ritm_muted)));
+        }
+        header.addView(identity, new LinearLayout.LayoutParams(0, -2, 1));
+        header.addView(action("Настройки", false, ignored -> settings()));
+        fixedHeader.addView(header);
+        gap(fixedHeader, 8);
+        calendar(fixedHeader, selectedDay, today(), selectedDay.equals(today()));
     }
 
     private ScrollView createPage(int offset) {
@@ -175,29 +204,11 @@ public final class MainActivity extends Activity {
         scroll.setFillViewport(true);
         scroll.setBackgroundColor(getColor(R.color.ritm_background));
         LinearLayout agenda = column();
-        agenda.setPadding(dp(16), dp(16), dp(16), dp(16));
+        agenda.setPadding(dp(16), dp(8), dp(16), dp(16));
         scroll.addView(agenda);
 
-        LinearLayout header = row();
-        header.setGravity(Gravity.CENTER_VERTICAL);
         String group = store.group();
         ScheduleConfig.Profile profile = store.activeProfile();
-        LinearLayout identity = column();
-        TextView heading = title("Расписание", 29, getColor(R.color.ritm_text));
-        heading.setLetterSpacing(-0.035f);
-        heading.setAccessibilityHeading(true);
-        identity.addView(heading);
-        if (profile != null) {
-            identity.addView(label(profile.name(), 13, getColor(R.color.ritm_muted)));
-        } else if (!group.isEmpty()) {
-            identity.addView(label("НГУ · группа " + group, 13, getColor(R.color.ritm_muted)));
-        }
-        header.addView(identity, new LinearLayout.LayoutParams(0, -2, 1));
-        header.addView(action("Настройки", false, ignored -> settings()));
-        agenda.addView(header);
-        gap(agenda, 16);
-        calendar(agenda, dateOnPage, currentDay, showingToday);
-        gap(agenda, 16);
 
         if (showingToday) {
             if (upcoming == null) upcoming = store.schedule(start, now.plus(180, ChronoUnit.DAYS));
@@ -218,10 +229,10 @@ public final class MainActivity extends Activity {
         update.setEnabled(profile != null || !syncing);
         section.addView(update);
         agenda.addView(section);
-        if ((profile == null || profile.includeNsu()) && syncFailed) {
+        if (syncFailed) {
             agenda.addView(label(store.lastSync() > 0 ? "НГУ недоступен. Показаны сохранённые пары."
                     : "Не удалось загрузить пары НГУ.", 13, getColor(R.color.ritm_muted)));
-        } else if ((profile == null || profile.includeNsu()) && store.lastSync() > 0) {
+        } else if (store.lastSync() > 0) {
             Instant updated = Instant.ofEpochMilli(store.lastSync());
             String date = AgendaText.sameDay(now, updated) ? "" : CALENDAR_DAY.format(updated.atZone(Event.NSU_ZONE)) + " · ";
             agenda.addView(label("Обновлено " + date + AgendaText.clock(updated), 12, getColor(R.color.ritm_muted)));
@@ -293,11 +304,21 @@ public final class MainActivity extends Activity {
             week.addView(cell, size);
         }
         panel.addView(week);
-        if (!showingToday) {
-            TextView returnToday = action("К сегодняшнему дню", false, ignored -> select(today()));
-            returnToday.setTextColor(accent);
-            panel.addView(returnToday, new LinearLayout.LayoutParams(-1, dp(48)));
-        }
+        LinearLayout status = row();
+        status.setGravity(Gravity.CENTER_VERTICAL);
+        status.setPadding(dp(12), 0, dp(4), 0);
+        ScheduleConfig config = store.scheduleConfig();
+        LocalDate anchor = config == null || config.oddMonday() == null
+                ? LocalDate.of(2026, 12, 21) : config.oddMonday();
+        boolean odd = Math.floorMod(ChronoUnit.WEEKS.between(anchor, monday), 2) == 0;
+        status.addView(title(odd ? "Нечётная неделя" : "Чётная неделя", 13, getColor(R.color.ritm_muted)),
+                new LinearLayout.LayoutParams(0, -2, 1));
+        TextView returnToday = action("К сегодня", false, ignored -> select(today()));
+        returnToday.setEnabled(!showingToday);
+        returnToday.setTextColor(accent);
+        returnToday.setVisibility(showingToday ? View.INVISIBLE : View.VISIBLE);
+        status.addView(returnToday);
+        panel.addView(status);
         agenda.addView(panel);
     }
 
@@ -318,6 +339,7 @@ public final class MainActivity extends Activity {
             long remaining = Math.max(1, (Duration.between(now, current.end()).getSeconds() + 59) / 60);
             overview.addView(label(AgendaText.range(current) + " · осталось " + remaining + " мин"
                     + (selection.concurrent() > 1 ? " · пересечение" : ""), 13, muted));
+            if (!AgendaText.details(current).isEmpty()) overview.addView(label(AgendaText.details(current), 13, muted));
         } else {
             overview.addView(label("До " + AgendaText.clock(next.start()), 13, muted));
         }
@@ -327,6 +349,7 @@ public final class MainActivity extends Activity {
                     : CALENDAR_DAY.format(next.start().atZone(Event.NSU_ZONE)) + " · ";
             overview.addView(title("Дальше · " + nextDate + AgendaText.clock(next.start()), 13, muted));
             overview.addView(label(LessonKind.title(next), 15, text));
+            if (!AgendaText.details(next).isEmpty()) overview.addView(label(AgendaText.details(next), 13, muted));
         }
         agenda.addView(overview);
         gap(agenda, 12);
@@ -343,22 +366,55 @@ public final class MainActivity extends Activity {
         detail.addView(title(category + (active ? " · идёт сейчас" : ""), 12,
                 AgendaColors.readable(this, accent, R.color.ritm_surface)));
         detail.addView(title(LessonKind.title(event), 17, text));
-        String detailText = event.place().trim();
+        String detailText = AgendaText.details(event);
         if (overlaps) detailText += detailText.isEmpty() ? "Пересечение" : " · пересечение";
         if (!detailText.isEmpty()) detail.addView(label(detailText, 13, muted));
         card.addView(detail, new LinearLayout.LayoutParams(0, -2, 1));
         card.setFocusable(true);
         card.setOnClickListener(ignored -> {
             if (event.university() || event.fromConfig()) {
-                new AlertDialog.Builder(this).setTitle(LessonKind.title(event))
-                        .setMessage(category + " · " + AgendaText.range(event)
-                                + (event.place().trim().isEmpty() ? "" : "\n" + event.place()))
-                        .setPositiveButton("Закрыть", null).show();
+                showEvent(event);
             } else {
                 edit(store.personalEvent(event.id()));
             }
         });
         return card;
+    }
+
+    private void showEvent(Event event) {
+        String details = AgendaText.details(event);
+        AlertDialog.Builder dialog = new AlertDialog.Builder(this).setTitle(LessonKind.title(event))
+                .setMessage(AgendaColors.label(event) + " · " + AgendaText.range(event)
+                        + (details.isEmpty() ? "" : "\n" + details))
+                .setNegativeButton("Закрыть", null);
+        if (event.fromConfig()) {
+            dialog.setPositiveButton("Редактировать", (ignored, button) -> editConfigEvent(event));
+        }
+        dialog.show();
+    }
+
+    private record ConfigTarget(String profileId, ConfigEdits.Target target, Event seriesTemplate) {}
+
+    private void editConfigEvent(Event event) {
+        ScheduleConfig.Profile profile = store.activeProfile();
+        if (profile == null) return;
+        ConfigEdits.Target target = ConfigEdits.Target.at(event);
+        Runnable one = () -> new TaskEditor(event, event.start(), event.end(),
+                new ConfigTarget(profile.id(), target, null)).show();
+        if (!event.weekly()) {
+            one.run();
+            return;
+        }
+        Event template = profile.events().stream().filter(item -> item.id().equals(target.templateId()))
+                .findFirst().orElse(null);
+        Event effective = template == null ? null : store.configEdits(profile.id()).effective(template);
+        if (effective == null) return;
+        new AlertDialog.Builder(this).setTitle("Что изменить?")
+                .setItems(new String[]{"Только этот блок", "Всю серию"}, (dialog, option) -> {
+                    if (option == 0) one.run();
+                    else new TaskEditor(event, event.start(), event.end(),
+                            new ConfigTarget(profile.id(), target.series(), effective)).show();
+                }).setNegativeButton("Отмена", null).show();
     }
 
     private LinearLayout scheduleCard(Instant start, Instant end, int accent, boolean active) {
@@ -494,6 +550,10 @@ public final class MainActivity extends Activity {
                     ScheduleConfig.Profile profile = config.profiles().get(selected[0]);
                     store.installConfig(config, profile.id());
                     applyProfile(profile);
+                    if (!store.group().isEmpty()) {
+                        SyncJob.schedule(this);
+                        if (store.lastSync() == 0) sync(false);
+                    }
                 }).show();
     }
 
@@ -594,6 +654,7 @@ public final class MainActivity extends Activity {
 
     private final class TaskEditor {
         private final Event original;
+        private final ConfigTarget configTarget;
         private final EditText name = new EditText(MainActivity.this);
         private final EditText place = new EditText(MainActivity.this);
         private final CheckBox weekly = new CheckBox(MainActivity.this);
@@ -604,7 +665,12 @@ public final class MainActivity extends Activity {
         private boolean overnight;
 
         TaskEditor(Event event, Instant initial, Instant initialEnd) {
+            this(event, initial, initialEnd, null);
+        }
+
+        TaskEditor(Event event, Instant initial, Instant initialEnd, ConfigTarget configTarget) {
             original = event;
+            this.configTarget = configTarget;
             ZonedDateTime from = (event == null ? initial : event.start()).atZone(Event.NSU_ZONE);
             ZonedDateTime until = (event == null ? initialEnd : event.end()).atZone(Event.NSU_ZONE);
             date = from.toLocalDate();
@@ -623,7 +689,9 @@ public final class MainActivity extends Activity {
 
             LinearLayout header = row();
             header.setGravity(Gravity.CENTER_VERTICAL);
-            String heading = original == null ? "Новая задача" : original.weekly() ? "Редактировать серию" : "Редактировать задачу";
+            boolean series = configTarget != null ? configTarget.seriesTemplate() != null
+                    : original != null && original.weekly();
+            String heading = original == null ? "Новая задача" : series ? "Редактировать серию" : "Редактировать задачу";
             TextView sheetTitle = title(heading, 23, getColor(R.color.ritm_text));
             sheetTitle.setAccessibilityHeading(true);
             header.addView(sheetTitle, new LinearLayout.LayoutParams(0, -2, 1));
@@ -679,7 +747,8 @@ public final class MainActivity extends Activity {
             weekly.setChecked(original != null && original.weekly());
             reminder.setText("Напомнить за 10 минут");
             reminder.setChecked(original == null || original.reminder());
-            for (CheckBox option : new CheckBox[]{nextDay, weekly, reminder}) {
+            for (CheckBox option : configTarget == null ? new CheckBox[]{nextDay, weekly, reminder}
+                    : new CheckBox[]{nextDay, reminder}) {
                 option.setMinHeight(dp(48));
                 option.setTextColor(getColor(R.color.ritm_text));
                 options.addView(option);
@@ -763,9 +832,17 @@ public final class MainActivity extends Activity {
                         Toast.LENGTH_SHORT).show();
                 return;
             }
-            String id = original == null ? UUID.randomUUID().toString() : original.id();
-            store.save(new Event(id, caption, place.getText().toString().trim(), from, until,
-                    false, reminder.isChecked(), weekly.isChecked()));
+            String location = place.getText().toString().trim();
+            if (configTarget == null) {
+                String id = original == null ? UUID.randomUUID().toString() : original.id();
+                store.save(new Event(id, caption, location, from, until, false, reminder.isChecked(), weekly.isChecked()));
+            } else {
+                Event template = configTarget.seriesTemplate();
+                Duration offset = template == null ? Duration.ZERO : Duration.between(template.start(), original.start());
+                Event replacement = original.revised(original.id(), caption, location, original.teacher(),
+                        from.minus(offset), until.minus(offset), reminder.isChecked(), template != null);
+                store.editConfigEvent(configTarget.profileId(), configTarget.target(), replacement);
+            }
             dialog.dismiss();
             if (reminder.isChecked()) askNotifications();
             ScheduleReceiver.refresh(MainActivity.this);
@@ -774,9 +851,11 @@ public final class MainActivity extends Activity {
 
         private void confirmDeletion(Dialog editor) {
             new AlertDialog.Builder(MainActivity.this)
-                    .setTitle(original.weekly() ? "Удалить всю серию?" : "Удалить задачу?")
+                    .setTitle((configTarget == null ? original.weekly() : configTarget.seriesTemplate() != null)
+                            ? "Удалить всю серию?" : "Удалить задачу?")
                     .setNegativeButton("Отмена", null).setPositiveButton("Удалить", (dialog, choice) -> {
-                        store.delete(original.id());
+                        if (configTarget == null) store.delete(original.id());
+                        else store.editConfigEvent(configTarget.profileId(), configTarget.target(), null);
                         editor.dismiss();
                         ScheduleReceiver.refresh(MainActivity.this);
                         render(true);

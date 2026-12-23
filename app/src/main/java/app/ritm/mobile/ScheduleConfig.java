@@ -24,7 +24,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
-record ScheduleConfig(String name, List<ScheduleConfig.Profile> profiles, String json, LocalDate importedOn) {
+record ScheduleConfig(String name, List<ScheduleConfig.Profile> profiles, String json, LocalDate importedOn,
+                      LocalDate oddMonday, String nsuGroup) {
     private static final int MAX_BYTES = 1_000_000;
     private static final int MAX_EVENTS = 1000;
 
@@ -65,6 +66,10 @@ record ScheduleConfig(String name, List<ScheduleConfig.Profile> profiles, String
             if (oddMonday != null && oddMonday.getDayOfWeek() != DayOfWeek.MONDAY) {
                 throw new IllegalArgumentException("oddWeekMonday должен быть понедельником.");
             }
+            String nsuGroup = string(root, "nsuGroup", "");
+            if (!nsuGroup.isEmpty() && !NsuCalendar.validGroup(nsuGroup)) {
+                throw new IllegalArgumentException("nsuGroup должен содержать номер группы НГУ.");
+            }
             Map<String, Category> categories = categories(root);
             List<Profile> profiles = new ArrayList<>();
             if (root.has("profiles")) {
@@ -88,7 +93,8 @@ record ScheduleConfig(String name, List<ScheduleConfig.Profile> profiles, String
                 profiles.add(new Profile("default", name, flag(root, "includeNsu", true),
                         events(root, anchor, oddMonday, root.has("startDate"), categories)));
             }
-            return new ScheduleConfig(name.isEmpty() ? "Расписание" : name, List.copyOf(profiles), text, today);
+            return new ScheduleConfig(name.isEmpty() ? "Расписание" : name, List.copyOf(profiles), text, today,
+                    oddMonday, nsuGroup);
         } catch (JSONException error) {
             throw new IllegalArgumentException("Не удалось прочитать JSON-файл.", error);
         }

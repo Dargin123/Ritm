@@ -15,6 +15,7 @@ public final class ScheduleConfigCheck {
                 {
                   "version": 1,
                   "oddWeekMonday": "2026-12-21",
+                  "nsuGroup": "12345",
                   "categories": {"class": {"name": "Пары", "color": "#3B82F6", "university": true}},
                   "profiles": [
                     {"id":"study", "name":"Учёба", "includeNsu":false, "events":[
@@ -28,6 +29,8 @@ public final class ScheduleConfigCheck {
                 """, anchor);
         ScheduleConfig.Profile study = config.profile("study");
         check(study != null && !study.includeNsu(), "imported-only academic profile");
+        check(config.oddMonday().equals(LocalDate.of(2026, 12, 21)) && config.nsuGroup().equals("12345"),
+                "calendar details imported");
         Event even = find(study, "Чётная пара");
         Event odd = find(study, "Нечётный блок");
         check(even.university() && even.accentColor() == 0xFF3B82F6, "configured category");
@@ -41,6 +44,7 @@ public final class ScheduleConfigCheck {
         Event relative = find(study, "Через два дня");
         check(relative.reminder() && relative.start().equals(Instant.parse("2026-12-25T01:00:00Z")),
                 "offset and reminders");
+        checkEdits(even);
         try {
             ScheduleConfig.parse("{\"version\":1,\"events\":[{\"date\":\"2026-02-31\",\"title\":\"Ошибка\","
                     + "\"start\":\"09:00\",\"end\":\"10:00\"}]}", anchor);
@@ -72,6 +76,31 @@ public final class ScheduleConfigCheck {
             }
         }
         System.out.println("Schedule config checks passed");
+    }
+
+    private static void checkEdits(Event template) {
+        ConfigEdits edits = new ConfigEdits("{}");
+        ConfigEdits.Target target = ConfigEdits.Target.at(template);
+        Instant moved = template.start().plusSeconds(86_400);
+        Event replacement = template.revised(template.id(), "Перенос", "103", "", moved,
+                moved.plusSeconds(3600), false, false);
+        edits.put(target, replacement);
+        edits = new ConfigEdits(edits.json());
+        check(edits.events(List.of(template), template.start(), moved).isEmpty(), "original date hidden");
+        Event movedEvent = edits.events(List.of(template), moved, moved.plusSeconds(86_400)).get(0);
+        check(movedEvent.title().equals("Перенос") && ConfigEdits.Target.at(movedEvent).equals(target),
+                "moved date and edit identity persist");
+        Instant next = template.start().plusSeconds(14 * 86_400);
+        check(edits.events(List.of(template), next, next.plusSeconds(86_400)).get(0).title().equals(template.title()),
+                "other occurrences preserved");
+        edits.put(target, null);
+        check(edits.events(List.of(template), moved, moved.plusSeconds(86_400)).isEmpty(), "one occurrence removed");
+        edits.put(target.series(), template.revised(template.id(), "Новый заголовок", "", "",
+                template.start(), template.end(), false, true));
+        check(edits.events(List.of(template), next, next.plusSeconds(86_400)).get(0).title().equals("Новый заголовок"),
+                "series edit retains parity and replaces other occurrences");
+        edits.put(target.series(), null);
+        check(edits.events(List.of(template), next, next.plusSeconds(86_400)).isEmpty(), "series removed");
     }
 
     private static Event find(ScheduleConfig.Profile profile, String title) {
