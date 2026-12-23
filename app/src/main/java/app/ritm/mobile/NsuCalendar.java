@@ -42,9 +42,9 @@ final class NsuCalendar {
         return group.matches("[0-9]{1,10}");
     }
 
-    static String groupUrl(String group, boolean calendar) {
+    static String calendarUrl(String group) {
         if (!validGroup(group)) throw new IllegalArgumentException("Invalid group number");
-        return BASE_URL + (calendar ? "ics/group/" : "group/") + group;
+        return BASE_URL + "ics/group/" + group;
     }
 
     static List<Event> read(String calendar, Instant from, Instant until) {

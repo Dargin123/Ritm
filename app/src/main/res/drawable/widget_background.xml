@@ -1,4 +1,5 @@
 <shape xmlns:android="http://schemas.android.com/apk/res/android">
-    <solid android:color="#252B50" />
-    <corners android:radius="22dp" />
+    <solid android:color="@color/ritm_surface" />
+    <stroke android:width="1dp" android:color="@color/ritm_line" />
+    <corners android:radius="24dp" />
 </shape>

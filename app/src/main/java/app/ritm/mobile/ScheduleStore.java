@@ -84,7 +84,7 @@ final class ScheduleStore {
         synchronized (SYNC_LOCK) {
             String group = group();
             if (group.isEmpty()) return;
-            HttpURLConnection connection = (HttpURLConnection) new URL(NsuCalendar.groupUrl(group, true))
+            HttpURLConnection connection = (HttpURLConnection) new URL(NsuCalendar.calendarUrl(group))
                     .openConnection();
             connection.setConnectTimeout(12000);
             connection.setReadTimeout(12000);

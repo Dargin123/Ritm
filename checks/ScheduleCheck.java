@@ -28,7 +28,7 @@ public final class ScheduleCheck {
         check(events.get(0).start().equals(first), "Novosibirsk timezone");
         check(events.get(1).start().equals(Instant.parse("2026-12-30T02:00:00Z")), "UNTIL");
         check(events.get(0).title().equals("Лабораторная, практика"), "escaped iCalendar text");
-        check(NsuCalendar.groupUrl("12345", true).endsWith("/ics/group/12345"), "group-specific calendar URL");
+        check(NsuCalendar.calendarUrl("12345").endsWith("/ics/group/12345"), "group-specific calendar URL");
         check(!NsuCalendar.validGroup("12345/../../"), "group input must be numeric");
         check(events.get(0).place().equals("207 КПА"), "room");
         check(Event.at(events, first).now() == events.get(0), "start inclusive");
@@ -44,6 +44,15 @@ public final class ScheduleCheck {
         }
         Event personal = new Event("personal", "Гитара", "", first, first.plusSeconds(1800),
                 false, true, true);
+        check(LessonKind.of(personal) == LessonKind.PERSONAL, "personal tasks have their own presentation");
+        checkKind("Физика (лабораторное занятие)", LessonKind.LAB, first);
+        checkKind("Физика (лекция)", LessonKind.LECTURE, first);
+        checkKind("Физика (практическое занятие)", LessonKind.SEMINAR, first);
+        checkKind("Физика (семинар)", LessonKind.SEMINAR, first);
+        Event exam = new Event("nsu:exam", "Физика (экзамен)", "", first, first.plusSeconds(3600),
+                true, false, false);
+        check(LessonKind.of(exam) == LessonKind.OTHER && LessonKind.title(exam).equals(exam.title()),
+                "unknown types keep their original names");
         check(personal.instances(first, last).size() == 5, "personal weekly");
         Event.NowNext conflict = Event.at(List.of(personal, events.get(0)), first);
         check(conflict.concurrent() == 2 && conflict.now().university(), "university shown first");
@@ -60,5 +69,11 @@ public final class ScheduleCheck {
 
     private static void check(boolean condition, String reason) {
         if (!condition) throw new AssertionError(reason);
+    }
+
+    private static void checkKind(String title, LessonKind kind, Instant time) {
+        Event event = new Event("nsu:sample", title, "", time, time.plusSeconds(3600), true, false, false);
+        check(LessonKind.of(event) == kind, "classifies " + title);
+        check(LessonKind.title(event).equals("Физика"), "label is not duplicated for " + title);
     }
 }

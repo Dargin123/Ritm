@@ -1,27 +1,67 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/widget_root" android:layout_width="match_parent"
-    android:layout_height="match_parent" android:orientation="vertical"
-    android:background="@drawable/widget_background" android:padding="14dp">
-    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-        android:text="СЕЙЧАС" android:textColor="#E1DDFF" android:textSize="10sp" />
-    <TextView android:id="@+id/widget_now" android:layout_width="match_parent"
-        android:layout_height="wrap_content" android:maxLines="1" android:ellipsize="end"
-        android:text="Ритм" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="16sp" />
-    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
-        <TextView android:id="@+id/widget_now_time" android:layout_width="wrap_content"
-            android:layout_height="wrap_content" android:textColor="#E1DDFF" android:textSize="11sp" />
-        <Chronometer android:id="@+id/widget_now_countdown" android:layout_width="wrap_content"
-            android:layout_height="wrap_content" android:layout_marginStart="8dp" android:textColor="#E1DDFF" android:textSize="11sp" />
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_background"
+    android:gravity="center_vertical"
+    android:orientation="vertical"
+    android:paddingHorizontal="16dp"
+    android:paddingVertical="10dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/widget_now_label"
+            style="@style/RitmWidgetLabel"
+            android:text="@string/widget_now_label" />
+
+        <Chronometer
+            android:id="@+id/widget_now_countdown"
+            style="@style/RitmWidgetCountdown" />
     </LinearLayout>
-    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="6dp"
-        android:text="ДАЛЬШЕ" android:textColor="#E1DDFF" android:textSize="10sp" />
-    <TextView android:id="@+id/widget_next" android:layout_width="match_parent"
-        android:layout_height="wrap_content" android:maxLines="1" android:ellipsize="end"
-        android:textColor="#FFFFFF" android:textSize="14sp" />
-    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
-        <TextView android:id="@+id/widget_next_time" android:layout_width="wrap_content"
-            android:layout_height="wrap_content" android:textColor="#E1DDFF" android:textSize="11sp" />
-        <Chronometer android:id="@+id/widget_next_countdown" android:layout_width="wrap_content"
-            android:layout_height="wrap_content" android:layout_marginStart="8dp" android:textColor="#E1DDFF" android:textSize="11sp" />
+
+    <TextView
+        android:id="@+id/widget_now"
+        style="@style/RitmWidgetName"
+        android:text="@string/app_name"
+        android:textSize="16sp" />
+
+    <TextView
+        android:id="@+id/widget_now_time"
+        style="@style/RitmWidgetDetails" />
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginVertical="7dp"
+        android:background="@color/ritm_line"
+        android:importantForAccessibility="no" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/widget_next_label"
+            style="@style/RitmWidgetLabel"
+            android:text="@string/widget_next_label" />
+
+        <Chronometer
+            android:id="@+id/widget_next_countdown"
+            style="@style/RitmWidgetCountdown" />
     </LinearLayout>
+
+    <TextView
+        android:id="@+id/widget_next"
+        style="@style/RitmWidgetName" />
+
+    <TextView
+        android:id="@+id/widget_next_time"
+        style="@style/RitmWidgetDetails" />
 </LinearLayout>

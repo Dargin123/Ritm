@@ -30,14 +30,20 @@ public final class RitmWidget extends AppWidgetProvider {
         boolean hasNextToday = next != null && AgendaText.sameDay(time, next.start());
         RemoteViews view = new RemoteViews(context.getPackageName(), R.layout.widget_schedule);
         view.setTextViewText(R.id.widget_now, current == null
-                ? (hasNextToday ? "Свободно" : "На сегодня всё") : current.title());
-        view.setTextViewText(R.id.widget_now_time, current == null
+                ? (hasNextToday ? "Свободно" : "На сегодня всё") : LessonKind.title(current));
+        String currentTime = current == null
                 ? (hasNextToday ? "До " + AgendaText.clock(next.start()) : "")
-                : AgendaText.range(current) + (selection.concurrent() > 1 ? " · есть пересечение" : ""));
-        view.setTextViewText(R.id.widget_next, next == null ? "Нет запланированных событий" : next.title());
-        view.setTextViewText(R.id.widget_next_time, next == null ? ""
+                : AgendaText.range(current) + " · " + LessonKind.of(current).label
+                        + (selection.concurrent() > 1 ? " · пересечение" : "");
+        setDetails(view, R.id.widget_now_time, currentTime);
+        view.setTextColor(R.id.widget_now_label, current == null ? context.getColor(R.color.ritm_accent)
+                : AgendaColors.lesson(context, LessonKind.of(current)));
+        view.setTextViewText(R.id.widget_next, next == null ? "Событий нет" : LessonKind.title(next));
+        view.setTextColor(R.id.widget_next_label, next == null ? context.getColor(R.color.ritm_muted)
+                : AgendaColors.lesson(context, LessonKind.of(next)));
+        setDetails(view, R.id.widget_next_time, next == null ? ""
                 : (hasNextToday ? "" : AgendaText.day(next.start()) + " · ") + AgendaText.range(next));
-        countdown(view, R.id.widget_now_countdown, current == null ? null : current.end(), "Осталось %s", time);
+        countdown(view, R.id.widget_now_countdown, current == null ? null : current.end(), "До конца %s", time);
         countdown(view, R.id.widget_next_countdown, next != null && time.until(next.start(), ChronoUnit.HOURS) < 24
                 ? next.start() : null, "Через %s", time);
         view.setOnClickPendingIntent(R.id.widget_root, PendingIntent.getActivity(context, 0,
@@ -45,9 +51,17 @@ public final class RitmWidget extends AppWidgetProvider {
         manager.updateAppWidget(ids, view);
     }
 
+    private static void setDetails(RemoteViews view, int id, String text) {
+        view.setTextViewText(id, text);
+        view.setViewVisibility(id, text.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
     private static void countdown(RemoteViews view, int id, Instant target, String format, Instant now) {
         view.setViewVisibility(id, target == null ? View.GONE : View.VISIBLE);
-        if (target == null) return;
+        if (target == null) {
+            view.setChronometer(id, SystemClock.elapsedRealtime(), format, false);
+            return;
+        }
         long base = SystemClock.elapsedRealtime() + target.toEpochMilli() - now.toEpochMilli();
         view.setChronometer(id, base, format, true);
         view.setChronometerCountDown(id, true);

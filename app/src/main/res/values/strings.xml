@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Ритм</string>
+    <string name="widget_now_label">Сейчас</string>
+    <string name="widget_next_label">Дальше</string>
+</resources>

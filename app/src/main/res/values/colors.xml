@@ -1,0 +1,14 @@
+<resources>
+    <color name="ritm_background">#101518</color>
+    <color name="ritm_surface">#192125</color>
+    <color name="ritm_panel">#203029</color>
+    <color name="ritm_line">#344148</color>
+    <color name="ritm_text">#F1F5F2</color>
+    <color name="ritm_muted">#AAB9BC</color>
+    <color name="ritm_accent">#A9E9CB</color>
+    <color name="ritm_on_accent">#132B22</color>
+    <color name="ritm_press">#30C1E5D4</color>
+    <color name="ritm_lab">#FFB479</color>
+    <color name="ritm_lecture">#AEDC94</color>
+    <color name="ritm_seminar">#97D6F8</color>
+</resources>
